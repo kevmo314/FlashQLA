@@ -5,7 +5,10 @@ import torch
 import tilelang
 import tilelang.language as T
 
+from flash_qla.precompiled import precompiled
 
+
+@precompiled("utils.group_reduce")
 @tilelang.jit(
     # out_idx=[-1],
 )

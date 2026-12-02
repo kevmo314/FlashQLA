@@ -1,0 +1,179 @@
+# Builds FlashQLA wheels for ninetyfive (Linux x86_64 and aarch64) with
+# TileLang kernels ahead-of-time compiled for Hopper/Blackwell SM targets (no
+# GPU required at build time), and attaches them to the release.
+#
+# Each precompiled TVM-FFI shared library embeds its cubin and links only
+# libc.so.6 plus TVM-FFI C ABI symbols (no libpython or libtorch), so the wheel
+# is tagged py3-none-linux_{x86_64,aarch64} and works on free-threaded 3.14t as
+# well as standard CPython 3.10+.
+
+name: Build ninetyfive wheels
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload to"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  PYTHON_VERSION: "3.14t"
+  TORCH_VERSION: "2.10.0"
+  TORCH_INDEX: "https://download.pytorch.org/whl/cu130"
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  # Same nvcc wheel pins as ninetyfive/server/pyproject.toml.
+  NVCC_WHEELS: "nvidia-cuda-nvcc==13.0.88 nvidia-nvvm==13.0.88 nvidia-cuda-cccl==13.0.85"
+  # Qwen3.5 / Qwen3.8 / Qwen4 head configs (K_heads,V_heads,head_dim):
+  # 0.8B/2B (16,16,128), 4B/9B/35B-A3B (16,32,128), 27B/Flash-Next (16,48,128),
+  # 122B/397B (16,64,128).
+  PRECOMPILE_CONFIGS: "16,16,128 16,32,128 16,48,128 16,64,128"
+
+defaults:
+  run:
+    shell: bash -x -e -u -o pipefail {0}
+
+jobs:
+  build:
+    name: flash-qla (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            arch: x86_64
+            sm_archs: "sm_90a,sm_100a,sm_103a,sm_120a"
+            tilelang_whl: "https://github.com/kevmo314/tilelang/releases/download/ninetyfive-wheels-2026-10-23/tilelang-0.1.14-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+          - os: ubuntu-22.04-arm
+            arch: aarch64
+            sm_archs: "sm_90a,sm_100a,sm_103a,sm_120a,sm_121a"
+            tilelang_whl: "https://github.com/kevmo314/tilelang/releases/download/ninetyfive-wheels-2026-10-23/tilelang-0.1.14-cp314-cp314t-manylinux_2_34_aarch64.whl"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android
+          df -h /
+
+      - name: Install GCC 13
+        # TileLang's tl_templates require C++20; ubuntu-22.04 keeps a low glibc baseline.
+        run: |
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-13 g++-13
+          echo "CC=gcc-13" >> "$GITHUB_ENV"
+          echo "CXX=g++-13" >> "$GITHUB_ENV"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --no-cache-dir "torch==${TORCH_VERSION}" --index-url "${TORCH_INDEX}"
+          python -m pip install --no-cache-dir ${NVCC_WHEELS} \
+            "https://github.com/kevmo314/tvm-ffi/releases/download/ninetyfive-wheels-2026-10-23/torch_c_dlpack_ext-0.1.5-py3-none-any.whl" \
+            "${{ matrix.tilelang_whl }}" \
+            setuptools wheel
+          # Backport TileLang #3505 (Python 3.14 _eval_type type_params) so 0.1.14
+          # compiles cleanly on CPython 3.14t, matching ninetyfive/server/patches/tilelang.patch.
+          python - <<'PY'
+          import inspect, pathlib, tilelang.language.eager.builder as b
+          p = pathlib.Path(inspect.getfile(b))
+          src = p.read_text()
+          old = "hints[name] = _eval_type(value, globalns=globalns, localns=localns)"
+          new = (
+              "hints[name] = _eval_type(value, globalns=globalns, localns=localns, "
+              "type_params=getattr(func, '__type_params__', ()))"
+          )
+          assert old in src, f"Expected patch target not found in {p}"
+          p.write_text(src.replace(old, new, 1))
+          PY
+          unset CUDA_HOME CUDA_PATH
+          python -c "import sys, torch, tilelang; print(sys.version, torch.__version__, tilelang.__version__, tilelang.env.CUDA_HOME)"
+
+      - name: Precompile kernels
+        run: |
+          unset CUDA_HOME CUDA_PATH
+          python -X gil=0 scripts/precompile.py \
+            --archs "${{ matrix.sm_archs }}" \
+            --configs ${PRECOMPILE_CONFIGS} \
+            --verify
+          du -sh flash_qla/precompiled
+
+      - name: Build wheel
+        run: |
+          QLA_VERSION_SUFFIX="+cu130" python setup.py bdist_wheel --dist-dir=dist
+          ls -lh dist
+          wheels=(dist/*.whl)
+          [ "${#wheels[@]}" -eq 1 ]
+          name="$(basename "${wheels[0]}")"
+          [[ "${name}" == flash_qla-0.1.4+cu130-py3-none-linux_${{ matrix.arch }}.whl ]] || {
+            echo "unexpected wheel name: ${name}"
+            exit 1
+          }
+
+      - name: Check the wheel
+        run: |
+          python -m pip install --no-deps --force-reinstall dist/*.whl
+          unset CUDA_HOME CUDA_PATH
+          cd /tmp && python -X gil=0 - <<'PY'
+          import os, torch, tilelang
+          from tilelang.jit.kernel import JITKernel
+          from tvm.target import Target
+
+          def _forbid_jit(*_a, **_kw):
+              raise AssertionError("Wheel check hit JIT instead of precompiled .so")
+          JITKernel.__init__ = _forbid_jit
+
+          # Verify manifest and direct .so loading from the installed wheel (not repo root).
+          with Target({"kind": "cuda", "arch": "sm_90a"}):
+              import flash_qla
+              from flash_qla.ops.gated_delta_rule.chunk.hopper.fused_fwd import tilelang_fused_chunk_gdr_fwd
+
+          assert flash_qla.precompiled_archs(), "No precompiled archs in installed wheel"
+          assert flash_qla.has_precompiled(num_qk_heads=16, num_v_heads=32, head_dim=128, arch="sm_90a")
+          torch.cuda.is_available = lambda: True
+          torch.cuda.current_device = lambda: 0
+          torch.cuda.get_device_capability = lambda *_a, **_kw: (9, 0)
+          mod = tilelang_fused_chunk_gdr_fwd(
+              32, 16, 128, 128, 64, 128 ** -0.5,
+              qkva_dtype=torch.bfloat16, g_dtype=torch.float32, b_dtype=torch.float32,
+              h0_dtype=torch.float32, ht_dtype=torch.float32, h_dtype=torch.bfloat16,
+              o_dtype=torch.bfloat16, seqlen_dtype=torch.int32, accum_dtype="float32",
+              use_initial_state=True, store_final_state=True, store_h=False, store_o=True,
+              is_varlen=False, is_cp=False, state_v_first=False, block_DV=64,
+          )
+          assert callable(mod), type(mod)
+          print("Wheel check passed:", flash_qla.__file__, flash_qla.precompiled_archs())
+          PY
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: flash-qla-${{ matrix.os }}
+          path: dist/*.whl
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # uploads.github.com intermittently answers HTTP 500; retry.
+        run: |
+          for attempt in 1 2 3 4 5; do
+            gh release upload "${RELEASE_TAG}" dist/*.whl --clobber --repo "${GITHUB_REPOSITORY}" && exit 0
+            sleep $((attempt * 15))
+          done
+          exit 1

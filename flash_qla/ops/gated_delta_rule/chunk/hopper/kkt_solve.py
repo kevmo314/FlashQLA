@@ -12,9 +12,11 @@ import torch
 import tilelang
 import tilelang.language as T
 
+from flash_qla.precompiled import precompiled
 from flash_qla.utils import prepare_chunk_indices
 
 
+@precompiled("hopper.kkt_solve")
 @tilelang.jit(
     pass_configs={
         tilelang.PassConfigKey.TL_ENABLE_FAST_MATH: True,

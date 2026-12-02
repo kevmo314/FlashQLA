@@ -5,9 +5,11 @@ import torch
 import tilelang
 import tilelang.language as T
 
+from flash_qla.precompiled import precompiled
 from flash_qla.utils import prepare_chunk_offsets
 
 
+@precompiled("blackwell_sm120.prepare_h")
 @tilelang.jit(
     pass_configs={
         tilelang.PassConfigKey.TL_ENABLE_FAST_MATH: True,

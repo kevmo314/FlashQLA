@@ -5,9 +5,11 @@ import torch
 import tilelang
 import tilelang.language as T
 
+from flash_qla.precompiled import precompiled
 from flash_qla.utils import prepare_chunk_indices
 
 
+@precompiled("utils.cumsum")
 @tilelang.jit(
     # out_idx=[-1],
 )

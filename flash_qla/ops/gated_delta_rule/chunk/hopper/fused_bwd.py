@@ -5,9 +5,11 @@ import torch
 import tilelang
 import tilelang.language as T
 
+from flash_qla.precompiled import precompiled
 from flash_qla.utils import prepare_chunk_offsets
 
 
+@precompiled("hopper.fused_bwd")
 @tilelang.jit(
     # out_idx=[-5, -4, -3, -2, -1],
     pass_configs={

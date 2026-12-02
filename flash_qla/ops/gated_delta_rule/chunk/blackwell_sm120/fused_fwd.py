@@ -5,14 +5,12 @@ import torch
 import tilelang
 import tilelang.language as T
 
+from flash_qla.precompiled import precompiled
 from flash_qla.utils import prepare_chunk_offsets
 from flash_qla.utils.state import final_state_buffer
 
 
-MULTI_PROCESSOR_COUNT = torch.cuda.get_device_properties().multi_processor_count
-TARGET_NUM_CTAS = int(MULTI_PROCESSOR_COUNT * 0.7)
-
-
+@precompiled("blackwell_sm120.fused_fwd")
 @tilelang.jit(
     # out_idx=[-3, -2, -1],
     pass_configs={

@@ -6,9 +6,11 @@ import torch
 import tilelang
 import tilelang.language as T
 
+from flash_qla.precompiled import precompiled
 from flash_qla.utils import prepare_chunk_offsets
 
 
+@precompiled("blackwell_sm120.zero_bwd_padding")
 @tilelang.jit
 def tilelang_zero_bwd_padding(
     H,
@@ -51,6 +53,7 @@ def tilelang_zero_bwd_padding(
     return tilelang_zero_bwd_padding_kernel
 
 
+@precompiled("blackwell_sm120.fused_bwd")
 @tilelang.jit(
     # out_idx=[-5, -4, -3, -2, -1],
     pass_configs={

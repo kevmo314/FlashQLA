@@ -2,6 +2,7 @@
 # Licensed under The MIT License [see LICENSE for details]
 from __future__ import annotations
 
+import functools
 import math
 import warnings
 from dataclasses import dataclass
@@ -23,7 +24,10 @@ if TYPE_CHECKING:
 
 ARCH = current_arch()
 
-MULTI_PROCESSOR_COUNT = torch.cuda.get_device_properties().multi_processor_count
+
+@functools.lru_cache(maxsize=None)
+def _multi_processor_count(device_index: int | None = None) -> int:
+    return torch.cuda.get_device_properties(device_index).multi_processor_count
 
 
 @dataclass
@@ -553,7 +557,7 @@ def _heuristic_intra_cp(num_chunks: list[int], H: int,
     # Scaled by empirical factor (3) and aligned to the nearest power of 2 for optimal SM scheduling & memory alignment.
 
     max_local_chunks = 2 ** round(
-        math.log2(math.sqrt(H * sum(num_chunks) / MULTI_PROCESSOR_COUNT) * 3)
+        math.log2(math.sqrt(H * sum(num_chunks) / _multi_processor_count()) * 3)
     )
 
     # Set min to 4 to ensure multi-stage pipelining in fused_gdr;
@@ -663,7 +667,7 @@ def _calc_intra_cp_seqs(
     if AUTOCP_MODEL:
         use_cp, max_local_chunks = autocp_decide(
             num_chunks=num_chunks, num_v_heads=num_v_heads,
-            P=MULTI_PROCESSOR_COUNT, chunk=chunk_size, is_train=is_train, g=g,
+            P=_multi_processor_count(raw_cu_seqlens.device.index), chunk=chunk_size, is_train=is_train, g=g,
         )
     else:
         warnings.warn(
