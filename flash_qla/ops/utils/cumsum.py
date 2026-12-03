@@ -1,6 +1,8 @@
 # Copyright (c) 2026 The Qwen team, Alibaba Group.
 # Licensed under The MIT License [see LICENSE for details]
 
+import math
+
 import torch
 import tilelang
 import tilelang.language as T
@@ -28,6 +30,12 @@ def tilelang_chunk_local_cumsum(
     num_tokens = T.dynamic("num_tokens")
     num_chunks = T.dynamic("num_chunks")
     block_S = chunk_size
+    # Layout inference finds no layout for the fragments when their H * block_S
+    # elements exceed the threads without being a multiple of them (e.g. H=6,
+    # block_S=32 is 192 over 128 threads); spread those over fewer threads.
+    threads = 128
+    if H * block_S > threads and H * block_S % threads != 0:
+        threads = math.gcd(threads, H * block_S)
 
     g_shape = (data_batch_size, num_tokens, H)
 
@@ -84,7 +92,7 @@ def tilelang_chunk_local_cumsum(
             chunk_indices: T.Tensor([num_chunks, 2], dtype=seqlen_dtype),
             g_cumsum: T.Tensor(g_shape, dtype=g_dtype),
         ):
-            with T.Kernel(num_chunks, threads=128) as (bc,):
+            with T.Kernel(num_chunks, threads=threads) as (bc,):
                 bb = 0
                 batch_idx = chunk_indices[bc, 0]
                 chunk_idx = chunk_indices[bc, 1]
@@ -117,7 +125,7 @@ def tilelang_chunk_local_cumsum(
             g_cumsum: T.Tensor(g_shape, dtype=g_dtype),
             num_chunks: T.int32,
         ):
-            with T.Kernel(num_chunks, threads=128) as (bc,):
+            with T.Kernel(num_chunks, threads=threads) as (bc,):
                 bb = bc % data_batch_size
                 batch_idx = bb
                 chunk_idx = bc // data_batch_size
