@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import itertools
 import json
 import math
 import os
@@ -190,7 +191,10 @@ def build_specs(
 
         # 4. Training backward kernels
         if include_training:
-            for is_varlen in (True, False):
+            # A segment of a longer sequence starts from the state before it
+            # (use_initial_state) and takes the gradient of the state it
+            # returns (use_dht).
+            for is_varlen, carried in itertools.product((True, False), (False, True)):
                 inc_opts = (False, True) if is_blackwell else (None,)
                 for inc in inc_opts:
                     kw = {
@@ -201,7 +205,7 @@ def build_specs(
                         "h0_dtype": "float32",
                         "h_dtype": "bfloat16",
                         "seqlen_dtype": "int32",
-                        "use_initial_state": False,
+                        "use_initial_state": carried,
                         "store_final_state": False,
                         "store_h": True,
                         "is_varlen": is_varlen,
@@ -233,7 +237,7 @@ def build_specs(
                             "o_dtype": "bfloat16",
                             "seqlen_dtype": "int32",
                             "is_varlen": is_varlen,
-                            "use_dht": False,
+                            "use_dht": carried,
                             "state_v_first": False,
                         },
                     }
