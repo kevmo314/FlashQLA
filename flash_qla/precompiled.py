@@ -10,7 +10,8 @@ directly via ``tilelang.tvm.runtime.load_module`` (~1 ms, no TIR elaboration or
 ``nvcc``); misses fall back transparently to TileLang's JIT compiler.
 
 Set ``FLASH_QLA_DISABLE_PRECOMPILED=1`` to bypass the precompiled binaries and
-always use TileLang JIT.
+always use TileLang JIT. Set ``FLASH_QLA_PRECOMPILED_ONLY=1`` to never JIT (no
+``nvcc`` needed): a miss raises, naming the kernel and its arguments.
 """
 
 from __future__ import annotations
@@ -35,13 +36,16 @@ _LOADED_MODULES: dict[str, Any] = {}
 _WRAPPERS: list[PrecompiledKernel] = []
 
 
+def _flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def is_disabled() -> bool:
-    return os.environ.get("FLASH_QLA_DISABLE_PRECOMPILED", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    )
+    return _flag("FLASH_QLA_DISABLE_PRECOMPILED")
+
+
+def is_precompiled_only() -> bool:
+    return _flag("FLASH_QLA_PRECOMPILED_ONLY")
 
 
 @functools.lru_cache(maxsize=1)
@@ -179,6 +183,14 @@ class PrecompiledKernel:
                             self._fast_cache[fast_key] = mod
                     return mod
 
+        if is_precompiled_only():
+            bound = self._sig.bind(*args, **kwargs)
+            bound.apply_defaults()
+            raise RuntimeError(
+                f"FlashQLA kernel {self.name} is not precompiled for "
+                f"{current_target_arch()} with {dict(bound.arguments)!r}, and "
+                "FLASH_QLA_PRECOMPILED_ONLY allows no compiling"
+            )
         return self.jit(*args, **kwargs)
 
     def __getattr__(self, item: str) -> Any:
