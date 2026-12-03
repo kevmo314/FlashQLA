@@ -74,6 +74,16 @@ def parse_config(text: str) -> tuple[int, int, int]:
     return (hk, hv, d)
 
 
+def parse_arch_config(text: str) -> tuple[str, tuple[int, int, int]]:
+    arch, _, config = text.partition(":")
+    if arch not in ARCH_BACKENDS:
+        raise argparse.ArgumentTypeError(
+            f"Expected ARCH:K_heads,V_heads,head_dim with ARCH one of "
+            f"{sorted(ARCH_BACKENDS)}, got {text!r}"
+        )
+    return arch, parse_config(config)
+
+
 def build_specs(
     arch: str,
     configs: list[tuple[int, int, int]],
@@ -532,6 +542,14 @@ def main() -> None:
         help="Head configs as K_heads,V_heads,head_dim (e.g. 16,32,128).",
     )
     parser.add_argument(
+        "--arch-configs",
+        nargs="+",
+        type=parse_arch_config,
+        default=[],
+        metavar="ARCH:K_HEADS,V_HEADS,HEAD_DIM",
+        help="Head configs compiled for one of --archs only (e.g. sm_90a:2,6,128).",
+    )
+    parser.add_argument(
         "--output",
         default=str(Path(__file__).resolve().parent.parent / "flash_qla" / "precompiled"),
         help="Output directory for manifest.json and kernels/*.so.",
@@ -570,6 +588,13 @@ def main() -> None:
 
     archs = [a.strip() for a in args.archs.split(",") if a.strip()]
     configs: list[tuple[int, int, int]] = list(dict.fromkeys(args.configs))
+    for arch, _ in args.arch_configs:
+        if arch not in archs:
+            parser.error(f"--arch-configs names {arch}, which is not among --archs")
+    configs_by_arch = {
+        arch: list(dict.fromkeys(configs + [c for a, c in args.arch_configs if a == arch]))
+        for arch in archs
+    }
     include_training = not args.no_training
     out_dir = Path(args.output).resolve()
     (out_dir / "kernels").mkdir(parents=True, exist_ok=True)
@@ -578,7 +603,9 @@ def main() -> None:
     specs_by_arch: dict[str, list[dict[str, Any]]] = {}
     total_kernels = 0
     for arch in archs:
-        specs = _dedup_specs(build_specs(arch, configs, include_training=include_training))
+        specs = _dedup_specs(
+            build_specs(arch, configs_by_arch[arch], include_training=include_training)
+        )
         specs_by_arch[arch] = specs
         total_kernels += len(specs)
 
@@ -589,7 +616,8 @@ def main() -> None:
 
     print(
         f"Precompiling {total_kernels} FlashQLA kernels across {len(archs)} archs "
-        f"({', '.join(archs)}) and {len(configs)} configs with {workers} workers "
+        f"({', '.join(archs)}) and {len(configs)} configs "
+        f"(+{len(args.arch_configs)} for one arch) with {workers} workers "
         f"(batch_size={batch_size}) -> {out_dir}"
     )
 
@@ -644,7 +672,7 @@ def main() -> None:
         "version": 1,
         "tilelang_version": tilelang_version,
         "cuda_version": cuda_version,
-        "configs": {arch: [list(c) for c in configs] for arch in archs},
+        "configs": {arch: [list(c) for c in configs_by_arch[arch]] for arch in archs},
         "kernels": dict(sorted(all_kernels.items())),
     }
     manifest_tmp = out_dir / f".manifest.{os.getpid()}.tmp"
@@ -664,7 +692,6 @@ def main() -> None:
     if args.verify:
         print("Verifying all precompiled kernels load without JIT...")
         with tempfile.TemporaryDirectory(prefix="flash_qla_verify_") as tmp:
-            configs_json = json.dumps([list(c) for c in configs])
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(archs)) as pool:
                 futs = {}
                 for arch, specs in specs_by_arch.items():
@@ -678,7 +705,7 @@ def main() -> None:
                                 arch,
                                 str(out_dir),
                                 str(p),
-                                configs_json,
+                                json.dumps([list(c) for c in configs_by_arch[arch]]),
                             ],
                             repo_root,
                         )
