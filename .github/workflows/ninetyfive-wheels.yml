@@ -52,7 +52,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04
+          - os: lupine
             arch: x86_64
             sm_archs: "sm_90a,sm_100a,sm_103a,sm_120a"
           - os: ubuntu-22.04-arm
@@ -70,7 +70,8 @@ jobs:
           df -h /
 
       - name: Install GCC 13
-        # TileLang's tl_templates require C++20; ubuntu-22.04 keeps a low glibc baseline.
+        # TileLang's tl_templates require C++20. ubuntu-22.04 (aarch64) keeps a low glibc
+        # baseline; lupine (x86_64) is Ubuntu 24.04, glibc 2.39 as in ninetyfive's image.
         run: |
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get update
