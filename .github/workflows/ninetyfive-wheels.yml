@@ -52,9 +52,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: lupine
-            arch: x86_64
-            sm_archs: "sm_90a,sm_100a,sm_103a,sm_120a"
           - os: lupine-ubuntu-22.04-arm
             arch: aarch64
             sm_archs: "sm_90a,sm_100a,sm_103a,sm_120a,sm_121a"
