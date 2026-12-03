@@ -55,7 +55,7 @@ jobs:
           - os: lupine
             arch: x86_64
             sm_archs: "sm_90a,sm_100a,sm_103a,sm_120a"
-          - os: ubuntu-22.04-arm
+          - os: lupine-ubuntu-22.04-arm
             arch: aarch64
             sm_archs: "sm_90a,sm_100a,sm_103a,sm_120a,sm_121a"
     steps:
