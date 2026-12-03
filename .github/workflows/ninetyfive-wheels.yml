@@ -158,6 +158,23 @@ jobs:
               is_varlen=False, is_cp=False, state_v_first=False, block_DV=64,
           )
           assert callable(mod), type(mod)
+
+          # FLASH_QLA_PRECOMPILED_ONLY: a kernel the wheel lacks (24 value heads) raises
+          # instead of compiling.
+          os.environ["FLASH_QLA_PRECOMPILED_ONLY"] = "1"
+          try:
+              tilelang_fused_chunk_gdr_fwd(
+                  24, 16, 128, 128, 64, 128 ** -0.5,
+                  qkva_dtype=torch.bfloat16, g_dtype=torch.float32, b_dtype=torch.float32,
+                  h0_dtype=torch.float32, ht_dtype=torch.float32, h_dtype=torch.bfloat16,
+                  o_dtype=torch.bfloat16, seqlen_dtype=torch.int32, accum_dtype="float32",
+                  use_initial_state=True, store_final_state=True, store_h=False, store_o=True,
+                  is_varlen=False, is_cp=False, state_v_first=False, block_DV=64,
+              )
+          except RuntimeError as error:
+              assert "hopper.fused_fwd is not precompiled for sm_90a" in str(error), error
+          else:
+              raise AssertionError("FLASH_QLA_PRECOMPILED_ONLY compiled a kernel")
           print("Wheel check passed:", flash_qla.__file__, flash_qla.precompiled_archs())
           PY
 
