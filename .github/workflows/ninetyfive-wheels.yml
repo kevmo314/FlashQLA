@@ -24,9 +24,13 @@ permissions:
 
 env:
   PYTHON_VERSION: "3.14t"
-  TORCH_VERSION: "2.10.0"
+  TORCH_VERSION: "2.14.1"
   TORCH_INDEX: "https://download.pytorch.org/whl/cu130"
   RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  # kevmo314/tilelang's cp314t wheels (0.1.16) the kernels are compiled with, as
+  # ninetyfive/server/pyproject.toml installs them.
+  TILELANG_RELEASE: "ninetyfive-wheels-2026-12-04"
+  TILELANG_VERSION: "0.1.16"
   # Same nvcc wheel pins as ninetyfive/server/pyproject.toml.
   NVCC_WHEELS: "nvidia-cuda-nvcc==13.0.88 nvidia-nvvm==13.0.88 nvidia-cuda-cccl==13.0.85"
   # Qwen3.5 / Qwen3.8 / Qwen4 head configs (K_heads,V_heads,head_dim):
@@ -51,11 +55,9 @@ jobs:
           - os: ubuntu-22.04
             arch: x86_64
             sm_archs: "sm_90a,sm_100a,sm_103a,sm_120a"
-            tilelang_whl: "https://github.com/kevmo314/tilelang/releases/download/ninetyfive-wheels-2026-10-23/tilelang-0.1.14-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
           - os: ubuntu-22.04-arm
             arch: aarch64
             sm_archs: "sm_90a,sm_100a,sm_103a,sm_120a,sm_121a"
-            tilelang_whl: "https://github.com/kevmo314/tilelang/releases/download/ninetyfive-wheels-2026-10-23/tilelang-0.1.14-cp314-cp314t-manylinux_2_34_aarch64.whl"
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -85,11 +87,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install --no-cache-dir "torch==${TORCH_VERSION}" --index-url "${TORCH_INDEX}"
+          GH_TOKEN="${{ github.token }}" gh release download "${TILELANG_RELEASE}" --repo kevmo314/tilelang \
+            --pattern "tilelang-${TILELANG_VERSION}-cp314-cp314t-*_${{ matrix.arch }}.whl" --dir "${RUNNER_TEMP}/tilelang"
           python -m pip install --no-cache-dir ${NVCC_WHEELS} \
             "https://github.com/kevmo314/tvm-ffi/releases/download/ninetyfive-wheels-2026-10-23/torch_c_dlpack_ext-0.1.5-py3-none-any.whl" \
-            "${{ matrix.tilelang_whl }}" \
+            "${RUNNER_TEMP}"/tilelang/tilelang-*.whl \
             setuptools wheel
-          # Backport TileLang #3505 (Python 3.14 _eval_type type_params) so 0.1.14
+          # Backport TileLang #3505 (Python 3.14 _eval_type type_params) so 0.1.16
           # compiles cleanly on CPython 3.14t, matching ninetyfive/server/patches/tilelang.patch.
           python - <<'PY'
           import inspect, pathlib, tilelang.language.eager.builder as b
